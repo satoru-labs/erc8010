@@ -137,6 +137,11 @@ function Comparison() {
   const {
     t: { demo: d, common },
   } = useTranslation();
+  const paths = [
+    d.ecdsaPath,
+    `${d.erc8010Path} (${d.preDelegation})`,
+    `${d.erc1271Path} (${d.postDelegation})`,
+  ];
   const rows = [
     [d.method, d.ecdsaMethod, d.erc8010Method, d.erc1271Method],
     [d.onChain, d.ecdsaOnChain, d.erc8010OnChain, d.erc1271OnChain],
@@ -144,18 +149,31 @@ function Comparison() {
     [d.result, common.valid, common.valid, common.valid],
   ];
   return (
-    <div className="rounded-lg border overflow-x-auto">
-      <table className="w-full text-sm text-left [&_th]:p-3 [&_td]:p-3">
+    <div className="rounded-lg border overflow-hidden text-sm">
+      <div className="divide-y md:hidden">
+        {paths.map((path, index) => (
+          <section key={path} className="space-y-2 p-3">
+            <h3 className="font-semibold">{path}</h3>
+            <dl className="space-y-1.5 text-xs">
+              {rows.map(([heading, ...values]) => (
+                <div key={heading} className="grid grid-cols-[30%_1fr] gap-2 last:text-green-600">
+                  <dt className="font-medium">{heading}</dt>
+                  <dd className="wrap-anywhere">{values[index]}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+      <table className="hidden w-full text-left md:table [&_th]:p-3 [&_td]:p-3">
         <thead className="bg-zinc-50 dark:bg-zinc-900">
           <tr>
-            <th>{d.aspect}</th>
-            <th>{d.ecdsaPath}</th>
-            <th>
-              {d.erc8010Path} ({d.preDelegation})
-            </th>
-            <th>
-              {d.erc1271Path} ({d.postDelegation})
-            </th>
+            <th scope="col">{d.aspect}</th>
+            {paths.map((path) => (
+              <th key={path} scope="col">
+                {path}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>

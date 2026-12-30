@@ -44,8 +44,29 @@ test("the static demo completes without a wallet or external RPC", async (t) => 
   await see("Signature still valid!");
   await button("Verify with ECDSA Recovery").click();
   await see("Demo Complete!");
+  // A scrollable table can hide the last result without overflowing the page.
+  const checkComparison = async () => {
+    const last = page.getByText(/^ERC-1271 \(/).filter({ visible: true });
+    const box = await last.boundingBox();
+    assert(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+    assert(
+      await last.evaluate((element) => {
+        for (let node = element; node; node = node.parentElement) {
+          if (node.scrollWidth > node.clientWidth + 1 && node.clientWidth) return false;
+        }
+        return true;
+      }),
+      "All three results should fit without horizontal scrolling",
+    );
+  };
+  await checkComparison();
   await page.getByRole("button", { name: /Switch language/ }).click();
   await see("演示完成！");
+  await checkComparison();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  assert.equal(await page.getByRole("columnheader").count(), 4);
+  await checkComparison();
+  await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await button("重新开始").click();
   assert(await button("签署消息").isEnabled());
