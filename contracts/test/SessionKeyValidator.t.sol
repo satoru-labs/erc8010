@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Test, console} from "forge-std/Test.sol";
+import {Test} from "forge-std/Test.sol";
 import {SessionKeyValidator} from "../src/SessionKeyValidator.sol";
 import {ERC1271_MAGIC_VALUE} from "../src/interfaces/IERC1271.sol";
 
@@ -28,6 +28,7 @@ contract SessionKeyValidatorTest is Test {
 
     // Helper: authorize key directly on the validator (address(this) = validator)
     function _authorizeKey(address key, uint256 expiry) internal {
+        vm.prank(address(validator));
         validator.authorizeSessionKey(key, expiry);
     }
 
@@ -39,18 +40,17 @@ contract SessionKeyValidatorTest is Test {
         uint256 expiry = block.timestamp + 1 days;
         _authorizeKey(sessionKey, expiry);
 
-        (bool authorized, uint256 storedExpiry) =
-            validator.isSessionKeyAuthorized(address(validator), sessionKey);
+        (bool authorized, uint256 storedExpiry) = validator.isSessionKeyAuthorized(address(validator), sessionKey);
         assertTrue(authorized, "Key should be authorized");
         assertEq(storedExpiry, expiry, "Expiry mismatch");
     }
 
     function test_RevokeSessionKey() public {
         _authorizeKey(sessionKey, block.timestamp + 1 days);
+        vm.prank(address(validator));
         validator.revokeSessionKey(sessionKey);
 
-        (bool authorized, ) =
-            validator.isSessionKeyAuthorized(address(validator), sessionKey);
+        (bool authorized,) = validator.isSessionKeyAuthorized(address(validator), sessionKey);
         assertFalse(authorized, "Key should be revoked");
     }
 
@@ -60,13 +60,11 @@ contract SessionKeyValidatorTest is Test {
         _authorizeKey(sessionKey, block.timestamp + 1 days);
 
         // Key should NOT be authorized on otherValidator
-        (bool authorized, ) =
-            otherValidator.isSessionKeyAuthorized(address(otherValidator), sessionKey);
+        (bool authorized,) = otherValidator.isSessionKeyAuthorized(address(otherValidator), sessionKey);
         assertFalse(authorized, "Should not leak across contracts");
 
         // Key should be on this validator
-        (bool authHere, ) =
-            validator.isSessionKeyAuthorized(address(validator), sessionKey);
+        (bool authHere,) = validator.isSessionKeyAuthorized(address(validator), sessionKey);
         assertTrue(authHere, "Should be authorized on this validator");
     }
 
@@ -91,7 +89,8 @@ contract SessionKeyValidatorTest is Test {
     // ────────────────────────────────────────────────────────────
 
     function test_ExpiredSessionKeyFails() public {
-        _authorizeKey(sessionKey, block.timestamp - 1); // already expired
+        _authorizeKey(sessionKey, block.timestamp + 1);
+        vm.warp(block.timestamp + 2);
 
         bytes32 digest = keccak256("expired key test");
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(sessionKeyPriv, digest);
@@ -103,6 +102,7 @@ contract SessionKeyValidatorTest is Test {
 
     function test_RevokedSessionKeyFails() public {
         _authorizeKey(sessionKey, block.timestamp + 1 days);
+        vm.prank(address(validator));
         validator.revokeSessionKey(sessionKey);
 
         bytes32 digest = keccak256("revoked key test");
@@ -113,7 +113,7 @@ contract SessionKeyValidatorTest is Test {
         assertEq(result, bytes4(0xffffffff), "Revoked key should fail");
     }
 
-    function test_UnauthorizedKeyFails() public {
+    function test_UnauthorizedKeyFails() public view {
         address neverAuthorized = vm.addr(0xBEEF);
         bytes32 digest = keccak256("unauthorized test");
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(0xBEEF, digest);
@@ -135,12 +135,50 @@ contract SessionKeyValidatorTest is Test {
         assertEq(result, bytes4(0xffffffff), "Wrong signer should fail");
     }
 
-    function test_SignatureTooShortFails() public {
+    function test_SignatureTooShortFails() public view {
         bytes32 digest = keccak256("too short test");
         bytes memory sig = new bytes(10);
 
         bytes4 result = validator.isValidSignature(digest, sig);
         assertEq(result, bytes4(0xffffffff), "Short sig should fail");
+    }
+
+    function test_InvalidAbiReturnsFailureInsteadOfReverting() public {
+        _authorizeKey(sessionKey, block.timestamp + 1 days);
+        bytes32 digest = keccak256("bad payload");
+        bytes memory wrongLength = abi.encode(sessionKey, new bytes(64));
+        assertEq(validator.isValidSignature(digest, wrongLength), bytes4(0xffffffff));
+        bytes memory wrongOffset = abi.encode(sessionKey, new bytes(65));
+        wrongOffset[63] = 0xff;
+        assertEq(validator.isValidSignature(digest, wrongOffset), bytes4(0xffffffff));
+    }
+
+    function test_NonCanonicalSessionPayloadIsRejected() public {
+        _authorizeKey(sessionKey, block.timestamp + 1 days);
+        bytes32 digest = keccak256("session key");
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(sessionKeyPriv, digest);
+        bytes memory payload = abi.encode(sessionKey, abi.encodePacked(r, s, v));
+        assertEq(validator.isValidSignature(digest, payload), ERC1271_MAGIC_VALUE);
+
+        // Leading address padding, offset, length, recovery id and trailing padding.
+        uint256[5] memory positions = [uint256(0), 63, 95, 160, 191];
+        for (uint256 i; i < positions.length; ++i) {
+            uint256 pos = positions[i];
+            bytes1 original = payload[pos];
+            payload[pos] = 0xff;
+            assertEq(validator.isValidSignature(digest, payload), bytes4(0xffffffff));
+            payload[pos] = original;
+        }
+    }
+
+    function testFuzz_ArbitrarySignatureDoesNotRevert(bytes calldata input) public view {
+        assertEq(validator.isValidSignature(bytes32(0), input), bytes4(0xffffffff));
+    }
+
+    function test_UnsetKeyIsNeverActive() public {
+        vm.warp(0);
+        (bool authorized,) = validator.isSessionKeyAuthorized(address(validator), sessionKey);
+        assertFalse(authorized);
     }
 
     // ────────────────────────────────────────────────────────────
@@ -167,8 +205,7 @@ contract SessionKeyValidatorTest is Test {
         uint256 newExpiry = block.timestamp + 7 days;
         _authorizeKey(sessionKey, newExpiry);
 
-        (bool auth, uint256 exp) =
-            validator.isSessionKeyAuthorized(address(validator), sessionKey);
+        (bool auth, uint256 exp) = validator.isSessionKeyAuthorized(address(validator), sessionKey);
         assertTrue(auth);
         assertEq(exp, newExpiry);
     }

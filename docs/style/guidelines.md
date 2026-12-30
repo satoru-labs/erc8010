@@ -40,5 +40,5 @@ This guide outlines the engineering standards and conventions to keep the codeba
 
 ## 3. Demo Design Philosophy
 
-- **Zero-Friction User Flow**: To eliminate browser extension dependency during testing, the interactive demo utilizes a preset private key configuration (`NEXT_PUBLIC_DEMO_PRIVATE_KEY` in `.env`) with viem's `privateKeyToAccount` utility.
+- **Demo accounts** use fresh, unfunded signers. Keep the default flow self-contained in the browser EVM. Use a separate disposable payer for RPC tests and never commit keys.
 - **Educational UI Elements**: Always display original byte formats alongside descriptive text to make cryptography and binary protocols clear for developers.

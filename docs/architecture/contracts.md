@@ -1,136 +1,30 @@
-# Smart Contracts Design
+# Contract behavior
 
-The smart contracts provide the core delegation target logic for EIP-7702 and session-key-based signature validation.
+[SessionKeyValidator](../../contracts/src/SessionKeyValidator.sol) implements [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271). Call the **delegating EOA's address** after delegation. Its address and storage remain the account's own during execution.
 
----
+## Signature formats
 
-## 1. SessionKeyValidator.sol
+| Payload | Accepted when |
+| --- | --- |
+| 65 raw bytes in `r \|\| s \|\| v` order | The signer matches `address(this)`. The web demo uses this owner path. |
+| `abi.encode(address sessionKey, bytes rawSignature)` | The session key is active for this account and matches the recovered signer. |
 
-`SessionKeyValidator` is a delegate contract designed for EIP-7702 delegation. It implements **ERC-1271** and validates signatures from authorized session keys. 
+The session payload occupies 192 bytes. The validator checks the canonical address padding, dynamic offset, payload length and right padding before reading the signature directly from calldata. Recovery accepts parity 0/1 or 27/28 and requires a canonical low-s signature. Success returns `0x1626ba7e`. Invalid signatures return `0xffffffff`.
 
-By delegating to this contract via EIP-7702, an EOA can authorize temporary session keys to sign messages on its behalf without exposing its primary private key.
+## Session keys
 
-### Core Features
+[SessionKeyInitializer](../../contracts/src/SessionKeyInitializer.sol) is now an abstract base inherited by the validator. Only the account itself can call the following functions.
 
-* **Session Key Management**: Authors/Revokes session keys with custom expiry timestamps.
-* **Multi-Delegator Support**: Storage uses `address(this)` as the primary mapping key.
-  * When called via EIP-7702 delegation, the execution is a `delegatecall`, meaning `address(this)` evaluates to the EOA's address. This enables isolated storage per EOA delegator.
-* **ERC-1271 Compatibility**: Implements `isValidSignature` which expects a wrapped session key signature payload.
+- `authorizeSessionKey(key, expiry)` updates an individual key.
+- `initialize(keys, expiries)` applies a batch of matching lengths atomically.
+- `revokeSessionKey(key)` clears the entry.
 
-### Storage Layout
+The original mapping remains keyed by delegator and session key. Zero expiry is inactive. An authorized key remains valid at its exact expiry timestamp. A zero key address is rejected.
 
-```solidity
-// delegator => sessionKey => expiry timestamp (0 = unauthorized/expired)
-mapping(address => mapping(address => uint256)) public sessionKeyExpiry;
-```
+Key management requires an authenticated self-call. An arbitrary external initializer or a multicall cannot set keys on a delegated account. The UI's owner signature requires no key initialization.
 
-### Signature Payload Structure
+## Deployment and migration
 
-The `signature` parameter of `isValidSignature` must be ABI-encoded as:
-```solidity
-abi.encode(address sessionKey, bytes ecdsaSignature)
-```
+[Deploy.s.sol](../../contracts/script/Deploy.s.sol) deploys only the validator. The old standalone initializer ABI is retired. To use a previously configured test network, deploy the new validator, update its configured address and generate a new authorization. Existing deployments and delegations do not change when the source changes.
 
-### Validation Logic inside `isValidSignature`
-
-1. **Size Verification**: Ensure the signature is at least 97 bytes long (ABI encoding structure: address offset + length header + at least 1 signature byte).
-2. **Decode**: Extract `sessionKey` and the raw `ecdsaSig` from the signature payload.
-3. **Authorization Check**: Fetch expiry from `sessionKeyExpiry[address(this)][sessionKey]`. Rejects if the current block timestamp exceeds expiry.
-4. **Signature Recovery**: Recover the signer's address from the message hash and `ecdsaSig` using `ecrecover`.
-5. **Comparison**: Verify if recovered signer matches `sessionKey`.
-6. **Return**: Returns `0x1626ba7e` (ERC-1271 magic value) if valid, or `0xffffffff` otherwise.
-
-### Internal Assembly for `ecrecover`
-
-ECDSA signer recovery is implemented cleanly using assembly to extract $r$, $s$, and $v$ parameters:
-
-```solidity
-function _recoverSigner(
-    bytes32 hash,
-    bytes memory sig
-) internal pure returns (address) {
-    require(sig.length == 65, "Invalid signature length");
-
-    bytes32 r;
-    bytes32 s;
-    uint8 v;
-
-    assembly {
-        r := mload(add(sig, 32))
-        s := mload(add(sig, 64))
-        v := byte(0, mload(add(sig, 96)))
-    }
-
-    if (v < 27) {
-        v += 27;
-    }
-
-    return ecrecover(hash, v, r, s);
-}
-```
-
----
-
-## 2. SessionKeyInitializer.sol
-
-`SessionKeyInitializer` acts as an optional initializer during the delegation execution, demonstrating how the `init_to` and `init_data` fields of ERC-8010 operate atomically.
-
-### Core Interface
-
-```solidity
-function initialize(bytes calldata data) external;
-// data is ABI-encoded as (address[] sessionKeys, uint256[] expiries)
-```
-
-During initialization, it calls `SessionKeyValidator(address(this)).authorizeSessionKey` for each session key and expiry pair to initialize the session key authorizations immediately during the EIP-7702 delegation transaction.
-
----
-
-## 3. Interfaces
-
-### IERC1271.sol
-
-Defines the standard ERC-1271 interface used for signature validation by smart contracts:
-
-```solidity
-// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
-
-bytes4 constant ERC1271_MAGIC_VALUE = 0x1626ba7e;
-
-interface IERC1271 {
-    /**
-     * @dev Should return whether the signature provided is valid for the provided data
-     * @param hash      Hash of the data to be signed
-     * @param signature Signature byte array associated with _data
-     */
-    function isValidSignature(
-        bytes32 hash,
-        bytes calldata signature
-    ) external view returns (bytes4 magicValue);
-}
-```
-
----
-
-## 4. Foundry Setup & Testing
-
-### Compilation Configuration
-
-In `foundry.toml`, the compilation is set up for the Prague EVM and Solidity `0.8.28`:
-
-```toml
-[profile.default]
-src = "src"
-out = "out"
-libs = ["lib"]
-solc = "0.8.28"
-evm_version = "prague"   # EIP-7702 requires Prague EVM
-ffi = false
-```
-
-### Contract Tests
-
-* **`SessionKeyValidator.t.sol`**: Tests session key lifecycle management (authorizing, revoking, expiration, unauthorized access).
-* **`Eip7702Delegation.t.sol`**: Uses Foundry's built-in EIP-7702 cheatcode (`vm.sign` / `vm.etch` equivalent simulation) to test attaching delegation code to an EOA.
-* **`Erc8010Verification.t.sol`**: Simulates the full pre-delegation and post-delegation wrap/unwrap signature verification scenarios in Solidity.
+Use `forge test --root contracts` for self-call authorization, isolation, expiry, revocation, delegation and malformed inputs. Use `npm run test:anvil` for the actual viem and JSON-RPC round trip. See [setup](../getting-started.md) for prerequisites.

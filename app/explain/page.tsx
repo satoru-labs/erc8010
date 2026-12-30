@@ -1,6 +1,7 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ERC8010_MAGIC } from "@/lib/format";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -84,7 +85,7 @@ export default function ExplainPage() {
                   </p>
                   <p className="text-sm text-zinc-500">{t.explain.magicDesc}</p>
                   <code className="block mt-1 text-xs bg-zinc-100 dark:bg-zinc-800 p-2 rounded break-all">
-                    0x8010801080108010801080108010801080108010801080108010801080108010
+                    {ERC8010_MAGIC}
                   </code>
                 </div>
               </div>
@@ -100,75 +101,27 @@ export default function ExplainPage() {
         <h2 className="text-xl font-semibold mb-4">{t.explain.verificationTitle}</h2>
         <Card>
           <CardContent className="p-6">
-            <pre className="text-sm leading-relaxed whitespace-pre-wrap font-mono">
-              <code>
-                <span className="text-zinc-500">// verifyHash(address, digest, wrapped_signature)</span>
-                {"\n\n"}
-                <span className="text-zinc-500">// Step 1: Check for MAGIC</span>
-                {"\n"}
-                <span className="text-blue-500">if</span> (wrapped_signature.
-                <span className="text-amber-500">last32Bytes</span> =={" "}
-                <span className="text-red-400">MAGIC</span>) {"{"}
-                {"\n"}
-                {"  "}
-                <span className="text-zinc-500">
-                  // ERC-8010 path: pre-delegation
-                </span>
-                {"\n"}
-                {"  "}parse wrapped_signature → (innerSig, authorization,
-                initTo, initData)
-                {"\n\n"}
-                {"  "}
-                <span className="text-blue-500">if</span> (account.
-                <span className="text-amber-500">code</span> =={" "}
-                <span className="text-emerald-400">0xef0100</span> || delegate)
-                {"{"}
-                {"\n"}
-                {"    "}
-                <span className="text-zinc-500">
-                  // Already delegated → use ERC-1271
-                </span>
-                {"\n"}
-                {"    "}
-                <span className="text-blue-500">return</span> account.
-                <span className="text-amber-500">isValidSignature</span>(digest,
-                innerSig)
-                {"\n"}
-                {"  "}
-                {"}"}
-                {"\n\n"}
-                {"  "}
-                <span className="text-zinc-500">
-                  // Not yet delegated → simulate via eth_call
-                </span>
-                {"\n"}
-                {"  "}
-                <span className="text-blue-500">return</span> eth_call(
-                {"\n    "}authorizationList: [authorization],
-                {"\n    "}calls: [
-                {"\n      "}initTo.call(initData),{" "}
-                <span className="text-zinc-500">// optional</span>
-                {"\n      "}account.isValidSignature(digest, innerSig)
-                {"\n    "}]
-                {"\n  "})
-                {"\n"}
-                {"}"}
-                {"\n\n"}
-                <span className="text-zinc-500">
-                  // Step 2: No MAGIC → fall back to ERC-6492
-                </span>
-                {"\n"}
-                <span className="text-blue-500">else</span> {"{"}
-                {"\n"}
-                {"  "}
-                <span className="text-blue-500">return</span>{" "}
-                <span className="text-amber-500">
-                  verifyErc6492Signature
-                </span>
-                (address, digest, wrapped_signature)
-                {"\n"}
-                {"}"}
-              </code>
+            <pre className="text-sm leading-relaxed overflow-x-auto font-mono">
+              <code>{`if (!isErc8010Signature(signature)) {
+  return verifyStandard(account, digest, signature)
+}
+
+const { authorization, signature: inner, address, data } =
+  parseErc8010Signature(signature)
+
+if (code(account) === concat(0xef0100, authorization.address)) {
+  return account.isValidSignature(digest, inner) === 0x1626ba7e
+}
+
+if (!verifyAuthorization(account, authorization)) return false
+
+return simulate({
+  authorizationList: [authorization],
+  calls: [
+    ...(data ? [call(address, data)] : []),
+    account.isValidSignature(digest, inner)
+  ]
+}).lastResult === 0x1626ba7e`}</code>
             </pre>
           </CardContent>
         </Card>

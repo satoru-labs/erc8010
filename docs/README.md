@@ -16,7 +16,3 @@ This directory contains detailed documentation for the ERC-8010 Demo project.
 
 * **[Technology Stack](./style/tech-stack.md)**: Technical decisions, architecture, and locked dependency versions.
 * **[Development Guidelines](./style/guidelines.md)**: Contract naming, TypeScript strict safety rules, and demo design principles.
-
-## 📋 Planning
-
-* **[Implementation Plan](./PLAN.md)**: Complete development outline and milestone tracking.

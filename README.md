@@ -1,59 +1,52 @@
-# ERC-8010 Demo — Pre-delegated Signature Verification
+# ERC-8010 demo
 
-Interactive demo showcasing **ERC-8010**: verifying signatures for EIP-7702 delegated accounts, before the delegation transaction is even mined.
+[Try the demo](https://8010.vanish.codes/demo) · [How it works](./docs/architecture/data-flow.md) · [Setup and testing](./docs/getting-started.md)
 
----
+Sign a message before an EIP-7702 account delegates to a contract. Verify the wrapped signature in a simulation, apply the delegation, then verify the **same bytes** through ERC-1271. A separate ECDSA check shows which account signed the message.
 
-## What is ERC-8010?
+## Quick start
 
-ERC-8010 defines a standardized **signature wrapper format** and **off-chain verification procedure** for pre-delegation signatures. It solves the problem: *"How do I verify a signature signed by an EOA, meant to be validated by a contract the EOA has not delegated to yet?"*
+Use Node.js 24 (minimum 22.18) and npm.
 
-By wrapping the inner signature with the EIP-7702 authorization tuple and a `MAGIC` marker, verifiers detect the marker, simulate delegation via `eth_call`, and validate the signature atomically off-chain—all before any on-chain delegation transaction occurs.
-
-```text
-wrapped_signature = inner_signature || context || context_length || MAGIC
-```
-
----
-
-## Documentation Index
-
-Detailed project specifications, guidelines, and guides have been organized under the `/docs` directory:
-
-* 🚀 **[Getting Started](./docs/getting-started.md)**: Local environment setup, dependencies, local Anvil Prague node configuration, and contract deployment.
-* 📐 **[Protocol Specification](./docs/architecture/protocol.md)**: ERC-8010 standard wrapper format, byte layouts, and simulated verification workflows.
-* ⛓️ **[Smart Contracts](./docs/architecture/contracts.md)**: Design of `SessionKeyValidator`, storage layouts, ERC-1271 signatures, and Foundry tests.
-* 🔄 **[Data Flow & Demo Steps](./docs/architecture/data-flow.md)**: Detailed explanation of the interactive 5-step flow and visual data flow chart.
-* 🛠️ **[Technology Stack](./docs/style/tech-stack.md)**: Technical decisions, architecture, and locked dependency versions (Next.js 16, React 19, viem v2).
-* 📝 **[Guidelines & Style Guide](./docs/style/guidelines.md)**: Contract naming, TypeScript strict safety rules, and demo design principles.
-* 📋 **[Implementation Plan](./docs/PLAN.md)**: Complete development outline and milestone tracking.
-
----
-
-## Quick Start
-
-### 1. Install Dependencies
-
-```bash
-npm install
-```
-
-### 2. Run Contract Tests
-
-```bash
-cd contracts
-forge test -vvv
-```
-
-### 3. Run Dev Server
-
-```bash
+```sh
+npm ci
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [localhost:3000/demo](http://localhost:3000/demo). The default demo uses a fresh Prague EVM in the browser. It works without an extension, private key configuration, external RPC or real funds. Restarting the demo discards the local chain state.
 
----
+For a separate Anvil node, install Foundry and run the following from the repository root.
+
+```sh
+git submodule update --init --recursive
+npm run demo:local
+```
+
+This compiles and deploys the validator to an isolated loopback node. Stop the process with Ctrl+C.
+
+## Checks
+
+```sh
+npm run lint
+npm run typecheck
+npm test
+forge test --root contracts
+npm run test:anvil
+npm run build
+npm run test:web  # requires Chrome
+npm start         # serves the static export in out/
+```
+
+After changing the Solidity implementation, run `npm run validator:sync` and commit the refreshed browser bytecode. CI compares it to a clean Foundry build.
+
+## Implementation
+
+- [Wrapper format](./docs/architecture/protocol.md) follows the ERC-8010 draft implementation in the locked viem release.
+- [Contracts](./docs/architecture/contracts.md) describes owner signatures, self-managed session keys and expiry.
+- [Execution modes](./docs/getting-started.md) covers the browser, Anvil and optional MegaETH Testnet setup.
+- [Engineering notes](./docs/README.md) lists the stack and conventions.
+
+This is an educational demo. Use disposable test accounts only. Any key previously distributed with the demo must be treated as public.
 
 ## License
 

@@ -8,6 +8,8 @@ For detailed documentation on the contract design, storage layouts, and testing 
 ## Quick Start
 
 ```bash
+git submodule update --init --recursive
+
 # Compile
 forge build
 

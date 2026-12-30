@@ -1,837 +1,439 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { hashMessage, type Authorization, type Hex } from "viem";
-import {
-  demoAccount,
-  getPublicClient,
-  getWalletClient,
-  getActiveChain,
-} from "@/lib/account";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Separator } from "@/components/ui/separator";
-import { Progress } from "@/components/ui/progress";
-import { toast } from "sonner";
+import { useState, type ReactNode } from "react";
 import {
   CheckCircle2,
-  XCircle,
   ChevronRight,
+  Code,
   Copy,
   ExternalLink,
-  Play,
-  Loader2,
-  ShieldCheck,
-  Code,
   Layers,
+  Loader2,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  XCircle,
 } from "lucide-react";
-import { wrapErc8010Signature, verifyErc8010Signature, verifyEcdsaRecovery } from "@/lib/erc8010";
+import { toast } from "sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Toaster } from "@/components/ui/sonner";
+import { browserMode, chain, explorer, hasPayer, validatorAddress } from "@/lib/chains";
 import { useTranslation } from "@/lib/i18n/hooks";
+import { TRAILER_BYTES, WORD_BYTES } from "@/lib/format";
+import { useDemo } from "./use-demo";
 
-// SessionKeyValidator deployed address
-const FALLBACK_VALIDATOR = "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f";
-const VALIDATOR_ADDRESS =
-  (process.env.NEXT_PUBLIC_VALIDATOR_ADDRESS as Hex) || FALLBACK_VALIDATOR;
+function Step({
+  title,
+  description,
+  status,
+  disabled,
+  children,
+}: {
+  title: string;
+  description: string;
+  status: string;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Card className={disabled ? "opacity-60" : undefined}>
+      <CardHeader>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="text-lg">{title}</CardTitle>
+          <Badge variant="secondary">{status}</Badge>
+        </div>
+        <CardDescription>{description}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">{children}</CardContent>
+    </Card>
+  );
+}
 
-export default function DemoPage() {
+function Result({
+  valid,
+  title,
+  children,
+}: {
+  valid: boolean;
+  title: string;
+  children?: ReactNode;
+}) {
+  return (
+    <Alert
+      variant={valid ? "default" : "destructive"}
+      className={
+        valid
+          ? "border-green-200 bg-green-50 text-green-700 dark:border-green-800 dark:bg-green-950 dark:text-green-300"
+          : ""
+      }
+    >
+      {valid ? <CheckCircle2 /> : <XCircle />}
+      <AlertTitle>{title}</AlertTitle>
+      {children && <AlertDescription className="text-current">{children}</AlertDescription>}
+    </Alert>
+  );
+}
+
+function Signature({ label, value }: { label: string; value: string }) {
   const { t } = useTranslation();
-  const STEPS = t.demo.steps;
-
-  const address = demoAccount?.address ?? null;
-  const isReady = demoAccount !== null;
-
-  const [currentStep, setCurrentStep] = useState(1);
-
-  // Step 1 state
-  const [message, setMessage] = useState("Hello ERC-8010!");
-  const [innerSig, setInnerSig] = useState<Hex | null>(null);
-
-  // Step 2 state
-  const [authorization, setAuthorization] = useState<Authorization | null>(
-    null
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success(t.demo.toast.copied(label));
+    } catch {
+      toast.error(t.demo.toast.copyFailed);
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-mono text-zinc-500">{label}</span>
+        <Button variant="ghost" size="sm" onClick={copy}>
+          <Copy /> {t.common.copy}
+        </Button>
+      </div>
+      <code className="block rounded-lg bg-zinc-50 dark:bg-zinc-900 p-3 text-xs break-all font-mono max-h-32 overflow-y-auto">
+        {value}
+      </code>
+    </div>
   );
-  const [wrappedSig, setWrappedSig] = useState<Hex | null>(null);
+}
 
-  // Step 3 state
-  const [preVerifyResult, setPreVerifyResult] = useState<boolean | null>(null);
-  const [preVerifyLoading, setPreVerifyLoading] = useState(false);
-
-  // Step 4 state
-  const [txHash, setTxHash] = useState<Hex | null>(null);
-  const [txLoading, setTxLoading] = useState(false);
-
-  // Step 5 state
-  const [postVerifyResult, setPostVerifyResult] = useState<boolean | null>(
-    null
+function ByteLayout({ inner, wrapped }: { inner: string; wrapped: string }) {
+  const innerSize = (inner.length - 2) / 2;
+  const contextSize = (wrapped.length - inner.length) / 2 - TRAILER_BYTES;
+  const sections = [
+    { name: "inner", size: innerSize, color: "bg-blue-500" },
+    { name: "context", size: contextSize, color: "bg-amber-500" },
+    { name: "length", size: WORD_BYTES, color: "bg-purple-500" },
+    { name: "MAGIC", size: WORD_BYTES, color: "bg-red-500" },
+  ];
+  return (
+    <div className="space-y-2">
+      <div className="flex h-5 rounded-lg overflow-hidden" aria-hidden>
+        {sections.map(({ name, size, color }) => (
+          <div key={name} className={color} style={{ flex: size }} />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {sections.map(({ name, size, color }) => (
+          <span key={name} className="flex items-center gap-1">
+            <span className={`size-3 rounded ${color}`} />
+            {name} · {size} B
+          </span>
+        ))}
+      </div>
+    </div>
   );
-  const [postVerifyLoading, setPostVerifyLoading] = useState(false);
+}
 
-  // ECDSA recovery verification
-  const [ecdsaVerifyResult, setEcdsaVerifyResult] = useState<boolean | null>(null);
-  const [ecdsaVerifyLoading, setEcdsaVerifyLoading] = useState(false);
+function Comparison() {
+  const {
+    t: { demo: d, common },
+  } = useTranslation();
+  const rows = [
+    [d.method, d.ecdsaMethod, d.erc8010Method, d.erc1271Method],
+    [d.onChain, d.ecdsaOnChain, d.erc8010OnChain, d.erc1271OnChain],
+    [d.verifies, d.ecdsaVerifies, d.erc8010Verifies, d.erc1271Verifies],
+    [d.result, common.valid, common.valid, common.valid],
+  ];
+  return (
+    <div className="rounded-lg border overflow-x-auto">
+      <table className="w-full text-sm text-left [&_th]:p-3 [&_td]:p-3">
+        <thead className="bg-zinc-50 dark:bg-zinc-900">
+          <tr>
+            <th>{d.aspect}</th>
+            <th>{d.ecdsaPath}</th>
+            <th>
+              {d.erc8010Path} ({d.preDelegation})
+            </th>
+            <th>
+              {d.erc1271Path} ({d.postDelegation})
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([heading, ...values]) => (
+            <tr key={heading} className="border-t last:text-green-600">
+              <th scope="row" className="font-medium">
+                {heading}
+              </th>
+              {values.map((value, i) => (
+                <td key={i} className="text-xs">
+                  {value}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
-  // Sign the message
-  const handleSign = async () => {
-    if (!isReady || !address || !demoAccount) {
-      toast.error(t.demo.toast.accountNotConfigured);
-      return;
-    }
-    try {
-      const sig = await demoAccount.signMessage({ message });
-      setInnerSig(sig);
-      setCurrentStep(2);
-      toast.success(t.demo.toast.messageSigned);
-    } catch (e: unknown) {
-      toast.error(
-        t.demo.toast.signingFailed(e instanceof Error ? e.message : "Unknown error")
-      );
-    }
-  };
-
-  // Wrap the signature
-  const handleWrap = async () => {
-    if (!innerSig || !address) {
-      toast.error(t.demo.toast.missingSig);
-      return;
-    }
-
-    const walletClient = getWalletClient();
-    if (!walletClient || !demoAccount) {
-      toast.error(t.demo.toast.walletNotAvailable);
-      return;
-    }
-
-    const publicClient = getPublicClient();
-
-    try {
-      // Sign an EIP-7702 authorization using the preset account
-      const auth = await walletClient.signAuthorization({
-        account: demoAccount,
-        contractAddress: VALIDATOR_ADDRESS,
-        chainId: publicClient.chain?.id ?? getActiveChain().id,
-      });
-      setAuthorization(auth);
-
-      // Build the ERC-8010 wrapped signature
-      const wrapped = wrapErc8010Signature({
-        innerSignature: innerSig,
-        authorization: auth,
-      });
-      setWrappedSig(wrapped);
-
-      setCurrentStep(3);
-      toast.success(t.demo.toast.signatureWrapped);
-    } catch (e: unknown) {
-      console.log(e)
-      toast.error(
-        t.demo.toast.wrappingFailed(e instanceof Error ? e.message : "Unknown error")
-      );
-    }
-  };
-
-  // Verify off-chain (pre-delegation)
-  const handlePreVerify = async () => {
-    if (!wrappedSig || !address) return;
-
-    const publicClient = getPublicClient();
-
-    setPreVerifyLoading(true);
-    try {
-      const hash = hashMessage(message);
-      const valid = await verifyErc8010Signature(publicClient, {
-        address,
-        hash,
-        wrappedSignature: wrappedSig,
-      });
-      setPreVerifyResult(valid);
-      if (valid) {
-        setCurrentStep(4);
-        toast.success(t.demo.toast.verifiedSimulation);
-      } else {
-        toast.error(t.demo.toast.verificationFailed);
-      }
-    } catch (e: unknown) {
-      setPreVerifyResult(false);
-      toast.error(
-        t.demo.toast.verificationError(e instanceof Error ? e.message : "Unknown error")
-      );
-    } finally {
-      setPreVerifyLoading(false);
-    }
-  };
-
-  // Execute delegation on-chain
-  const handleDelegate = async () => {
-    if (!authorization || !address) return;
-
-    const walletClient = getWalletClient();
-    if (!walletClient || !demoAccount) return;
-
-    const publicClient = getPublicClient();
-
-    setTxLoading(true);
-    try {
-      const hash = await walletClient.sendTransaction({
-        account: demoAccount,
-        chain: getActiveChain(),
-        to: address,
-        authorizationList: [authorization],
-        value: 0n,
-      });
-      setTxHash(hash);
-
-      // Wait for receipt
-      await publicClient.waitForTransactionReceipt({ hash });
-      setCurrentStep(5);
-      toast.success(t.demo.toast.delegationExecuted);
-    } catch (e: unknown) {
-      toast.error(
-        t.demo.toast.delegationFailed(e instanceof Error ? e.message : "Unknown error")
-      );
-    } finally {
-      setTxLoading(false);
-    }
-  };
-
-  // Verify post-delegation
-  const handlePostVerify = async () => {
-    if (!wrappedSig || !address) return;
-
-    const publicClient = getPublicClient();
-
-    setPostVerifyLoading(true);
-    try {
-      const hash = hashMessage(message);
-      const valid = await verifyErc8010Signature(publicClient, {
-        address,
-        hash,
-        wrappedSignature: wrappedSig,
-      });
-      setPostVerifyResult(valid);
-      if (valid) {
-        toast.success(t.demo.toast.stillValid);
-      } else {
-        toast.error(t.demo.toast.postVerifyFailed);
-      }
-    } catch (e: unknown) {
-      setPostVerifyResult(false);
-      toast.error(
-        t.demo.toast.verificationError(e instanceof Error ? e.message : "Unknown error")
-      );
-    } finally {
-      setPostVerifyLoading(false);
-    }
-  };
-
-  // Verify via pure ECDSA recovery (no chain interaction)
-  const handleEcdsaVerify = async () => {
-    if (!innerSig || !address) return;
-
-    setEcdsaVerifyLoading(true);
-    try {
-      const hash = hashMessage(message);
-      const { valid } = await verifyEcdsaRecovery({
-        hash,
-        signature: innerSig,
-        expectedAddress: address,
-      });
-      setEcdsaVerifyResult(valid);
-      if (valid) {
-        toast.success(t.demo.toast.ecdsaVerified);
-      } else {
-        toast.error(t.demo.toast.ecdsaFailed);
-      }
-    } catch (e: unknown) {
-      setEcdsaVerifyResult(false);
-      toast.error(
-        t.demo.toast.ecdsaError(e instanceof Error ? e.message : "Unknown error")
-      );
-    } finally {
-      setEcdsaVerifyLoading(false);
-    }
-  };
-
-  const autoPostVerifyRef = useRef(false);
-
-  // Auto-trigger post-delegation verification when Step 5 is reached
-  useEffect(() => {
-    if (txHash && !autoPostVerifyRef.current) {
-      autoPostVerifyRef.current = true;
-      handlePostVerify();
-    }
-  }, [txHash]);
-
-  const copyToClipboard = async (text: string, label: string) => {
-    await navigator.clipboard.writeText(text);
-    toast.success(t.demo.toast.copied(label));
-  };
+function Demo({ reset }: { reset: () => void }) {
+  const {
+    t: { demo: d, common },
+  } = useTranslation();
+  const demo = useDemo();
+  const {
+    currentStep,
+    complete,
+    pending,
+    message,
+    address,
+    innerSig,
+    authorization,
+    wrappedSig,
+    pre,
+    txHash,
+    txError,
+    confirmed,
+    post,
+    ecdsa,
+  } = demo;
+  const busy = pending !== null;
+  const status = (valid: boolean | null) =>
+    valid === null ? common.pending : valid ? common.valid : common.failed;
+  const spinner = <Loader2 className="animate-spin" />;
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-8">
       <div className="mb-8">
-        <h1 className="text-3xl font-bold tracking-tight mb-2">
-          {t.demo.title}
-        </h1>
-        <p className="text-zinc-500 dark:text-zinc-400">
-          {t.demo.subtitle}
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h1 className="text-3xl font-bold tracking-tight">{d.title}</h1>
+          {innerSig && (
+            <Button variant="outline" size="sm" disabled={busy} onClick={reset}>
+              <RotateCcw />
+              {d.restart}
+            </Button>
+          )}
+        </div>
+        <p className="text-muted-foreground">{d.subtitle}</p>
+        <p className="text-sm text-muted-foreground mt-2">
+          {d.networkLabel} {browserMode ? d.browserNetwork : chain.name}
         </p>
       </div>
 
-      {/* Step Progress */}
-      <div className="mb-8 flex items-center gap-2 flex-wrap">
-        {STEPS.map((step, i) => {
-          // Step 5 is "completed" when all three verifications pass
-          const isLastStep = step.id === 5;
-          const stepCompleted = currentStep > step.id || (
-            isLastStep &&
-            preVerifyResult === true &&
-            postVerifyResult === true &&
-            ecdsaVerifyResult === true
-          );
+      <ol className="mb-8 flex items-center gap-2 flex-wrap">
+        {d.steps.map(({ id, label }) => {
+          const done = id < currentStep || complete;
           return (
-          <div key={step.id} className="flex items-center gap-2">
-            <Badge
-              variant={currentStep === step.id ? "default" : "outline"}
-              className={
-                stepCompleted
-                  ? "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
-                  : currentStep === step.id
-                    ? ""
-                    : "opacity-50"
-              }
+            <li
+              key={id}
+              className="flex items-center gap-2"
+              aria-current={!done && currentStep === id ? "step" : undefined}
             >
-              {stepCompleted ? (
-                <CheckCircle2 className="mr-.5 h-3 w-3" />
-              ) : (
-                step.id + ". "
-              )}
-              {step.label}
-            </Badge>
-            {i < STEPS.length - 1 && (
-              <ChevronRight className="h-3 w-3 text-zinc-400 shrink-0" />
-            )}
-          </div>
-        )})}
-      </div>
+              <Badge
+                variant={currentStep === id && !done ? "default" : "outline"}
+                className={
+                  done ? "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300" : ""
+                }
+              >
+                {done ? <CheckCircle2 /> : id + ". "}
+                {id === 4 && browserMode ? d.localDelegate : label}
+              </Badge>
+              {id < d.steps.length && <ChevronRight className="size-3 text-zinc-400" />}
+            </li>
+          );
+        })}
+      </ol>
 
-      {!isReady && (
+      {!browserMode && (!validatorAddress || !hasPayer) && (
         <Alert className="mb-6">
-          <XCircle className="h-4 w-4" />
-          <AlertTitle>{t.demo.notConfiguredTitle}</AlertTitle>
+          <AlertTitle>{d.notConfiguredTitle}</AlertTitle>
           <AlertDescription>
-            {t.demo.notConfiguredDesc1}{" "}
-            <code className="text-xs bg-zinc-100 dark:bg-zinc-800 px-1 rounded">NEXT_PUBLIC_DEMO_PRIVATE_KEY</code>{" "}
-            {t.demo.notConfiguredDesc2}
+            {!validatorAddress ? d.missingValidator : d.missingPayer} {d.localHint}{" "}
+            <code>npm run demo:local</code>
           </AlertDescription>
         </Alert>
       )}
 
-      {/* Step 1: Sign Message */}
-      <Card className={currentStep >= 1 ? "" : "opacity-50"}>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-lg">{t.demo.step1Title}</CardTitle>
-            <Badge variant="secondary">
-              {innerSig ? t.common.done : t.common.pending}
-            </Badge>
-          </div>
-          <CardDescription>
-            {t.demo.step1Desc}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="message">{t.demo.messageLabel}</Label>
-            <Input
-              id="message"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Enter a message..."
-              disabled={!!innerSig}
-            />
-          </div>
-
-          {innerSig && (
-            <div className="space-y-2">
-              <Label className="text-xs font-mono text-zinc-500">
-                {t.demo.signatureLabel}
-              </Label>
-              <code className="block rounded-lg bg-zinc-50 dark:bg-zinc-900 p-3 text-xs break-all font-mono">
-                {innerSig}
-              </code>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-1 text-xs"
-                onClick={() => copyToClipboard(innerSig, "Signature")}
-              >
-                <Copy className="h-3 w-3" /> {t.common.copy}
-              </Button>
-            </div>
-          )}
-
-          <Button
-            onClick={handleSign}
-            disabled={!isReady || !!innerSig}
-            className="gap-2"
-          >
-            <Play className="h-4 w-4" />
-            {innerSig ? t.demo.signedButton : t.demo.signButton}
-          </Button>
-        </CardContent>
-      </Card>
+      <Step
+        title={d.step1Title}
+        description={d.step1Desc}
+        status={innerSig ? common.done : common.pending}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="message">{d.messageLabel}</Label>
+          <Input
+            id="message"
+            value={message}
+            disabled={busy || !!innerSig}
+            onChange={(event) => demo.setMessage(event.target.value)}
+          />
+        </div>
+        {address && (
+          <p className="font-mono text-xs break-all">
+            {d.signer} {address}
+          </p>
+        )}
+        {innerSig && <Signature label={d.signatureLabel} value={innerSig} />}
+        <Button onClick={demo.sign} disabled={busy || currentStep !== 1}>
+          {pending === "sign" ? spinner : <Play />}
+          {innerSig ? d.signedButton : d.signButton}
+        </Button>
+      </Step>
 
       <Separator className="my-4" />
-
-      {/* Step 2: Wrap */}
-      <Card className={currentStep >= 2 ? "" : "opacity-50"}>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-lg">
-              {t.demo.step2Title}
-            </CardTitle>
-            <Badge variant="secondary">
-              {wrappedSig ? t.common.done : t.common.pending}
-            </Badge>
-          </div>
-          <CardDescription>
-            {t.demo.step2Desc}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {authorization && (
+      <Step
+        title={d.step2Title}
+        description={d.step2Desc}
+        status={wrappedSig ? common.done : common.pending}
+        disabled={currentStep < 2}
+      >
+        {authorization && wrappedSig && innerSig && (
+          <>
             <div className="space-y-2">
-              <Label className="text-xs font-mono text-zinc-500">
-                {t.demo.authLabel}
-              </Label>
-              <code className="block rounded-lg bg-zinc-50 dark:bg-zinc-900 p-3 text-xs break-all font-mono">
-                chainId: {authorization.chainId?.toString()}
-                {"\n"}delegate: {authorization.address}
-                {"\n"}nonce: {authorization.nonce?.toString()}
+              <p className="text-xs font-mono text-zinc-500">{d.authLabel}</p>
+              <code className="block rounded-lg bg-zinc-50 dark:bg-zinc-900 p-3 text-xs break-all whitespace-pre-wrap">
+                {`chainId: ${authorization.chainId}\ndelegate: ${authorization.address}\nnonce: ${authorization.nonce}`}
               </code>
             </div>
-          )}
-
-          {wrappedSig && (
-            <div className="space-y-3">
-              <Label className="text-xs font-mono text-zinc-500">
-                {t.demo.wrappedLabel}
-              </Label>
-
-              {/* Byte Visualizer */}
-              <div className="flex h-8 rounded-lg overflow-hidden text-[10px] font-mono">
-                <div
-                  className="bg-blue-500 text-white flex items-center justify-center"
-                  style={{
-                    flex: wrappedSig.length - 2 - 64 * 2 - 8 - 4,
-                  }}
-                >
-                  inner_sig
-                </div>
-                <div className="bg-amber-500 text-white flex items-center justify-center px-1">
-                  ctx
-                </div>
-                <div
-                  className="bg-purple-500 text-white flex items-center justify-center"
-                  style={{ flex: 8 }}
-                >
-                  len
-                </div>
-                <div
-                  className="bg-red-500 text-white flex items-center justify-center"
-                  style={{ flex: 64 }}
-                >
-                  MAGIC
-                </div>
-              </div>
-              <div className="flex gap-4 text-xs text-zinc-500">
-                <span className="flex items-center gap-1">
-                  <span className="inline-block w-3 h-3 rounded bg-blue-500" />
-                  inner
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block w-3 h-3 rounded bg-amber-500" />
-                  context
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block w-3 h-3 rounded bg-purple-500" />
-                  length
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block w-3 h-3 rounded bg-red-500" />
-                  MAGIC
-                </span>
-              </div>
-
-              <code className="block rounded-lg bg-zinc-50 dark:bg-zinc-900 p-3 text-xs break-all font-mono max-h-32 overflow-y-auto">
-                {wrappedSig}
-              </code>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-1 text-xs"
-                onClick={() =>
-                  copyToClipboard(wrappedSig, "Wrapped signature")
-                }
-              >
-                <Copy className="h-3 w-3" /> {t.common.copy}
-              </Button>
-            </div>
-          )}
-
-          <Button
-            onClick={handleWrap}
-            disabled={!innerSig || !!wrappedSig}
-            className="gap-2"
-          >
-            <Layers className="h-4 w-4" />
-            {wrappedSig ? t.demo.wrappedButton : t.demo.wrapButton}
-          </Button>
-        </CardContent>
-      </Card>
+            <ByteLayout inner={innerSig} wrapped={wrappedSig} />
+            <Signature label={d.wrappedLabel} value={wrappedSig} />
+          </>
+        )}
+        <Button
+          onClick={demo.wrap}
+          disabled={busy || currentStep !== 2 || (!browserMode && !validatorAddress)}
+        >
+          {pending === "wrap" ? spinner : <Layers />}
+          {wrappedSig ? d.wrappedButton : d.wrapButton}
+        </Button>
+      </Step>
 
       <Separator className="my-4" />
-
-      {/* Step 3: Verify Pre-delegation */}
-      <Card className={currentStep >= 3 ? "" : "opacity-50"}>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-lg">
-              {t.demo.step3Title}
-            </CardTitle>
-            <Badge variant="secondary">
-              {preVerifyResult === true ? t.common.valid : t.common.pending}
-            </Badge>
-          </div>
-          <CardDescription>
-            {t.demo.step3Desc}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {preVerifyLoading && (
-            <div className="flex items-center gap-2 text-sm text-zinc-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {t.demo.simulatingText}
-            </div>
-          )}
-
-          {preVerifyResult === true && (
-            <Alert className="border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950">
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
-              <AlertTitle className="text-green-700 dark:text-green-300">
-                {t.demo.verifiedTitle}
-              </AlertTitle>
-              <AlertDescription className="text-green-600 dark:text-green-400 text-sm">
-                {t.demo.verifiedDesc}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {preVerifyResult === false && (
-            <Alert variant="destructive">
-              <XCircle className="h-4 w-4" />
-              <AlertTitle>{t.demo.failedTitle}</AlertTitle>
-              <AlertDescription>
-                {t.demo.failedDesc}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          <Button
-            onClick={handlePreVerify}
-            disabled={!wrappedSig || preVerifyLoading || preVerifyResult === true}
-            className="gap-2"
-          >
-            {preVerifyLoading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <ShieldCheck className="h-4 w-4" />
-            )}
-            {preVerifyResult === true ? t.demo.verifiedButton : t.demo.verifyOffChain}
-          </Button>
-        </CardContent>
-      </Card>
+      <Step
+        title={d.step3Title}
+        description={d.step3Desc}
+        status={status(pre)}
+        disabled={currentStep < 3}
+      >
+        {pre !== null && (
+          <Result valid={pre} title={pre ? d.verifiedTitle : d.failedTitle}>
+            {pre ? d.verifiedDesc : d.failedDesc}
+          </Result>
+        )}
+        {pending === "pre" && <p role="status">{d.simulatingText}</p>}
+        <Button onClick={demo.verifyPre} disabled={busy || currentStep !== 3}>
+          {pending === "pre" ? spinner : <ShieldCheck />}
+          {pre ? d.verifiedButton : d.verifyOffChain}
+        </Button>
+      </Step>
 
       <Separator className="my-4" />
-
-      {/* Step 4: Delegate On-Chain */}
-      <Card className={currentStep >= 4 ? "" : "opacity-50"}>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-lg">
-              {t.demo.step4Title}
-            </CardTitle>
-            <Badge variant="secondary">{txHash ? t.common.done : t.common.pending}</Badge>
-          </div>
-          <CardDescription>
-            {t.demo.step4Desc}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {txLoading && (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-sm text-zinc-500">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {t.demo.sendingText}
-              </div>
-              <Progress value={50} className="w-full" />
-            </div>
-          )}
-
-          {txHash && (
-            <Alert className="border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950">
-              <CheckCircle2 className="h-4 w-4 text-blue-600" />
-              <AlertTitle className="text-blue-700 dark:text-blue-300">
-                {t.demo.executedTitle}
-              </AlertTitle>
-              <AlertDescription>
-                <code className="block text-xs break-all font-mono mt-1">
-                  {txHash}
-                </code>
-                <Button
-                  variant="link"
-                  size="sm"
-                  className="gap-1 text-xs p-0 h-auto mt-1"
-                  onClick={() => {
-                    const chain = getActiveChain();
-                    const explorerUrl =
-                      chain.blockExplorers?.default?.url;
-                    if (explorerUrl) {
-                      window.open(`${explorerUrl}/tx/${txHash}`, "_blank");
-                    }
-                  }}
+      <Step
+        title={browserMode ? d.localTitle : d.step4Title}
+        description={browserMode ? d.localStep4 : d.step4Desc}
+        status={txError ? common.failed : confirmed ? common.done : common.pending}
+        disabled={currentStep < 4}
+      >
+        {pending === "delegate" && <p role="status">{txHash ? d.confirming : d.sendingText}</p>}
+        {txHash && (
+          <Alert>
+            {confirmed && <CheckCircle2 />}
+            <AlertTitle>{confirmed ? d.executedTitle : d.submitted}</AlertTitle>
+            <AlertDescription className="min-w-0">
+              <code className="block text-xs break-all">{txHash}</code>
+              {explorer && (
+                <a
+                  href={`${explorer}/tx/${txHash}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1"
                 >
-                  <ExternalLink className="h-3 w-3" /> {t.demo.viewExplorer}
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-
-          <Button
-            onClick={handleDelegate}
-            disabled={!authorization || txLoading || !!txHash}
-            className="gap-2"
-          >
-            {txLoading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Code className="h-4 w-4" />
-            )}
-            {txHash ? t.demo.delegatedButton : t.demo.executeDelegation}
-          </Button>
-        </CardContent>
-      </Card>
-
-      <Separator className="my-4" />
-
-      {/* Step 5: Verify Post-delegation */}
-      <Card className={currentStep >= 5 ? "" : "opacity-50"}>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-lg">
-              {t.demo.step5Title}
-            </CardTitle>
-            <Badge variant="secondary">
-              {preVerifyResult === true &&
-              postVerifyResult === true &&
-              ecdsaVerifyResult === true
-                ? t.common.valid
-                : preVerifyResult === false ||
-                  postVerifyResult === false ||
-                  ecdsaVerifyResult === false
-                  ? t.common.failed
-                  : t.common.pending}
-            </Badge>
-          </div>
-          <CardDescription>
-            {t.demo.step5Desc}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {postVerifyResult === true && (
-            <Alert className="border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950">
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
-              <AlertTitle className="text-green-700 dark:text-green-300">
-                {t.demo.stillValidTitle}
-              </AlertTitle>
-              <AlertDescription className="text-green-600 dark:text-green-400 text-sm">
-                {t.demo.stillValidDesc}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {ecdsaVerifyLoading && (
-            <div className="flex items-center gap-2 text-sm text-zinc-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {t.demo.recoveringText}
-            </div>
-          )}
-
-          {ecdsaVerifyResult === true && (
-            <Alert className="border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950">
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
-              <AlertTitle className="text-green-700 dark:text-green-300">
-                {t.demo.ecdsaSuccessTitle}
-              </AlertTitle>
-              <AlertDescription className="text-green-600 dark:text-green-400 text-sm">
-                {t.demo.ecdsaSuccessDesc}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {ecdsaVerifyResult === false && (
-            <Alert variant="destructive">
-              <XCircle className="h-4 w-4" />
-              <AlertTitle>{t.demo.ecdsaFailedTitle}</AlertTitle>
-              <AlertDescription>
-                {t.demo.ecdsaFailedDesc}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          <Button
-            onClick={handleEcdsaVerify}
-            disabled={!innerSig || ecdsaVerifyLoading || ecdsaVerifyResult === true}
-            className="gap-2"
-          >
-            {ecdsaVerifyLoading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <ShieldCheck className="h-4 w-4" />
-            )}
-            {ecdsaVerifyResult === true
-              ? t.demo.verifiedButton
-              : t.demo.verify}
-          </Button>
-
-          {/* Three-way comparison table */}
-          {preVerifyResult === true &&
-            postVerifyResult === true &&
-            ecdsaVerifyResult === true && (
-              <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 overflow-hidden overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-zinc-50 dark:bg-zinc-900">
-                    <tr>
-                      <th className="px-4 py-2 text-left font-medium">
-                        {t.demo.aspect}
-                      </th>
-                      <th className="px-4 py-2 text-left font-medium">
-                        {t.demo.ecdsaPath}
-                      </th>
-                      <th className="px-4 py-2 text-left font-medium">
-                        {t.demo.erc8010Path}
-                        <br />
-                        ({t.demo.preDelegation})
-                      </th>
-                      <th className="px-4 py-2 text-left font-medium">
-                        {t.demo.erc1271Path}
-                        <br />
-                        ({t.demo.postDelegation})
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="border-t border-zinc-200 dark:border-zinc-700">
-                      <td className="px-4 py-2 font-medium">{t.demo.path}</td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className="text-xs">
-                          {t.demo.ecdsaPath}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className="text-xs">
-                          {t.demo.erc8010Path}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className="text-xs">
-                          {t.demo.erc1271Path}
-                        </Badge>
-                      </td>
-                    </tr>
-                    <tr className="border-t border-zinc-200 dark:border-zinc-700">
-                      <td className="px-4 py-2 font-medium">{t.demo.method}</td>
-                      <td className="px-4 py-2 text-xs">
-                        {t.demo.ecdsaMethod}
-                      </td>
-                      <td className="px-4 py-2 text-xs">
-                        {t.demo.erc8010Method}
-                      </td>
-                      <td className="px-4 py-2 text-xs">
-                        {t.demo.erc1271Method}
-                      </td>
-                    </tr>
-                    <tr className="border-t border-zinc-200 dark:border-zinc-700">
-                      <td className="px-4 py-2 font-medium">{t.demo.onChain}</td>
-                      <td className="px-4 py-2 text-xs">{t.demo.ecdsaOnChain}</td>
-                      <td className="px-4 py-2 text-xs">
-                        {t.demo.erc8010OnChain}
-                      </td>
-                      <td className="px-4 py-2 text-xs">{t.demo.erc1271OnChain}</td>
-                    </tr>
-                    <tr className="border-t border-zinc-200 dark:border-zinc-700">
-                      <td className="px-4 py-2 font-medium">{t.demo.verifies}</td>
-                      <td className="px-4 py-2 text-xs">
-                        {t.demo.ecdsaVerifies}
-                      </td>
-                      <td className="px-4 py-2 text-xs">
-                        {t.demo.erc8010Verifies}
-                      </td>
-                      <td className="px-4 py-2 text-xs">
-                        {t.demo.erc1271Verifies}
-                      </td>
-                    </tr>
-                    <tr className="border-t border-zinc-200 dark:border-zinc-700">
-                      <td className="px-4 py-2 font-medium">{t.demo.result}</td>
-                      <td className="px-4 py-2">
-                        <CheckCircle2 className="h-4 w-4 text-green-500 inline" />{" "}
-                        valid
-                      </td>
-                      <td className="px-4 py-2">
-                        <CheckCircle2 className="h-4 w-4 text-green-500 inline" />{" "}
-                        valid
-                      </td>
-                      <td className="px-4 py-2">
-                        <CheckCircle2 className="h-4 w-4 text-green-500 inline" />{" "}
-                        valid
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            )}
-        </CardContent>
-      </Card>
-
-      {/* Summary — shown after all three verification methods pass */}
-      {preVerifyResult === true &&
-        postVerifyResult === true &&
-        ecdsaVerifyResult === true && (
-        <>
-          <Separator className="my-8" />
-          <Alert className="border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950">
-            <CheckCircle2 className="h-5 w-5 text-green-600" />
-            <AlertTitle className="text-green-700 dark:text-green-300 text-lg">
-              {t.demo.completeTitle}
-            </AlertTitle>
-            <AlertDescription className="text-green-600 dark:text-green-400">
-              {t.demo.completeDesc}
+                  <ExternalLink className="size-3" /> {d.viewExplorer}
+                </a>
+              )}
             </AlertDescription>
           </Alert>
+        )}
+        {txError && (
+          <Result valid={false} title={d.toast.delegationFailed(txError)}>
+            {txHash && d.receiptHint}
+          </Result>
+        )}
+        <Button onClick={demo.delegate} disabled={busy || currentStep !== 4 || !hasPayer}>
+          {pending === "delegate" ? spinner : <Code />}
+          {confirmed ? d.delegatedButton : txHash ? d.checkReceipt : d.executeDelegation}
+        </Button>
+      </Step>
+
+      <Separator className="my-4" />
+      <Step
+        title={d.step5Title}
+        description={browserMode ? d.localStep5 : d.step5Desc}
+        disabled={!confirmed}
+        status={
+          complete
+            ? common.valid
+            : post === false || ecdsa === false
+              ? common.failed
+              : common.pending
+        }
+      >
+        {pending === "post" && (
+          <p role="status" className="flex gap-2">
+            {spinner}
+            {d.verifyingText}
+          </p>
+        )}
+        {post !== null && (
+          <Result valid={post} title={post ? d.stillValidTitle : d.failedPostTitle}>
+            {post ? d.stillValidDesc : d.failedDesc}
+          </Result>
+        )}
+        {post === false && (
+          <Button onClick={demo.retryPost} disabled={busy}>
+            {d.reverify}
+          </Button>
+        )}
+        <p className="font-medium">{d.comparisonTitle}</p>
+        <p className="text-sm text-muted-foreground">{d.comparisonDesc}</p>
+        {pending === "recover" && <p role="status">{d.recoveringText}</p>}
+        {ecdsa !== null && (
+          <Result valid={ecdsa} title={ecdsa ? d.ecdsaSuccessTitle : d.ecdsaFailedTitle}>
+            {ecdsa ? d.ecdsaSuccessDesc : d.ecdsaFailedDesc}
+          </Result>
+        )}
+        <Button onClick={demo.recover} disabled={busy || !confirmed || ecdsa === true}>
+          {pending === "recover" ? spinner : <ShieldCheck />}
+          {ecdsa ? d.verifiedButton : d.verifyEcdsa}
+        </Button>
+        {complete && <Comparison />}
+      </Step>
+
+      {complete && (
+        <>
+          <Separator className="my-8" />
+          <Result valid title={d.completeTitle}>
+            {d.completeDesc}
+          </Result>
         </>
       )}
-
-{/* ECDSA comparison merged into Step 5 above */}
     </div>
+  );
+}
+
+export default function DemoPage() {
+  const [run, setRun] = useState(0);
+  return (
+    <>
+      <Demo
+        key={run}
+        reset={() => {
+          toast.dismiss();
+          setRun(run + 1);
+        }}
+      />
+      <Toaster richColors position="bottom-right" duration={2200} visibleToasts={1} />
+    </>
   );
 }

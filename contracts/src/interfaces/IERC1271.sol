@@ -9,10 +9,7 @@ interface IERC1271 {
     /// @param signature The signature bytes to validate.
     /// @return magicValue 0x1626ba7e if the signature is valid,
     ///         0xffffffff otherwise.
-    function isValidSignature(
-        bytes32 hash,
-        bytes calldata signature
-    ) external view returns (bytes4 magicValue);
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4 magicValue);
 }
 
 /// @dev Magic value returned by isValidSignature on success.

@@ -5,12 +5,21 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "start": "node scripts/serve.mjs",
+    "lint": "eslint",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:anvil": "node --experimental-strip-types --test tests/anvil.integration.mjs",
+    "demo:local": "node scripts/demo-local.mjs",
+    "validator:sync": "forge build --root contracts --quiet && node scripts/validator.mjs",
+    "test:web": "node --test tests/web.integration.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
-    "@tanstack/react-query": "^5.101.0",
+    "@ethereumjs/common": "10.2.0",
+    "@ethereumjs/tx": "10.2.0",
+    "@ethereumjs/util": "10.2.0",
+    "@ethereumjs/vm": "10.2.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.21.0",
@@ -31,7 +40,13 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.9",
+    "playwright-core": "1.66.1",
+    "sirv": "3.0.2",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
   }
 }

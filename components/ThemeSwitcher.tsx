@@ -1,39 +1,22 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Moon, Sun } from "lucide-react";
+import { useTranslation } from "@/lib/i18n/hooks";
 
 export function ThemeSwitcher() {
-  const { theme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => setMounted(true), []);
-
-  if (!mounted) {
-    return (
-      <Button variant="ghost" size="sm" className="gap-1.5" disabled>
-        <Sun className="h-4 w-4" />
-      </Button>
-    );
-  }
-
-  const isDark = theme === "dark";
-
+  const { resolvedTheme, setTheme } = useTheme();
+  const { t } = useTranslation();
   return (
     <Button
       variant="ghost"
       size="sm"
-      onClick={() => setTheme(isDark ? "light" : "dark")}
-      className="gap-1.5"
-      aria-label={isDark ? "切换到浅色模式" : "Switch to dark mode"}
+      onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+      aria-label={t.navbar.theme}
     >
-      {isDark ? (
-        <Moon className="h-4 w-4" />
-      ) : (
-        <Sun className="h-4 w-4" />
-      )}
+      <Moon className="hidden dark:block" />
+      <Sun className="dark:hidden" />
     </Button>
   );
 }

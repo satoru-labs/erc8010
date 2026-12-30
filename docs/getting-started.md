@@ -1,92 +1,65 @@
-# Getting Started
+# Running the demo
 
-This guide details how to set up the local environment, compile the smart contracts, deploy them locally, and run the ERC-8010 Next.js frontend.
+Use Node.js 24 (minimum 22.18) and run `npm ci` in the repository root. The frontend uses a static Next.js export. All signing happens in the browser.
 
-## Prerequisites
+## Choose an environment
 
-- **Node.js**: Version 20+
-- **Foundry**: Installed (for Solidity compiling, Anvil development node, and testing)
+| Environment | Command | Delegation state | Gas payer |
+| --- | --- | --- | --- |
+| Browser (default) | `npm run dev` | In-memory Prague EVM, reset per run | Ephemeral account with simulated funds |
+| Local Anvil | `npm run demo:local` | Isolated Anvil process | Unlocked Anvil account |
+| MegaETH Testnet (opt-in) | `npm run dev` with local settings below | Persists on testnet | Disposable testnet account |
 
----
+Visit [the demo](http://localhost:3000/demo). The account signing the message and EIP-7702 authorization is generated for that run. Do not fund it. Restarting the page cannot undo an RPC transaction.
 
-## Installation & Setup
+## Browser and static hosting
 
-### 1. Install Dependencies
+No environment file is required. The browser loads the signing code on the first action and the EVM when wrapping. The VM runs the compiled validator, including ERC-1271 signature checks. A local hash identifies a VM transaction and has no public explorer link.
 
-Install the project dependencies for the Next.js frontend:
-
-```bash
-npm install
-```
-
-### 2. Configure Environment Variables
-
-Create a `.env` file in the root directory (you can copy `.env.example` as a starting point):
-
-```bash
-cp .env.example .env
-```
-
-Key environment variables:
-- `NEXT_PUBLIC_DEMO_PRIVATE_KEY`: A private key with some funds on the local network (or Sepolia) used as the preset account for the demo.
-- `NEXT_PUBLIC_MEGAETH_RPC`: MegaETH testnet RPC URL (defaults to public endpoint if omitted).
-- `NEXT_PUBLIC_VALIDATOR_ADDRESS`: The deployed address of the `SessionKeyValidator` contract.
-
----
-
-## Build & Run Commands
-
-### Next.js Frontend
-
-```bash
-# Run Next.js in development mode
-npm run dev
-
-# Build the application for production
+```sh
 npm run build
-
-# Run ESLint check
-npm run lint
+npm start
 ```
 
-Open [http://localhost:3000](http://localhost:3000) to view the application in your browser.
+Serve the generated `out/` directory with clean HTML URLs. Set `PORT` to change the local preview port. The production export defaults to the browser EVM.
 
-### Foundry Smart Contracts
+## Anvil and contract development
 
-Navigate to the `contracts` directory to manage Solidity development:
+Install [Foundry](https://getfoundry.sh/) with Forge and Anvil on your PATH. CI uses v1.7.1. Initialize the pinned forge-std submodule once.
 
-```bash
-cd contracts
-
-# Compile Solidity contracts
-forge build
-
-# Run all unit and integration tests (verbose output)
-forge test -vvv
-
-# Run a specific test
-forge test --match-test <TestName> -vvv
+```sh
+git submodule update --init --recursive
+npm run demo:local
 ```
 
----
+The launcher builds the contracts, starts Prague Anvil on a free loopback port, deploys the validator and starts Next.js. It leaves existing nodes alone and closes its node when the dev server exits. Pass `-- --port 3100` to select another Next.js port.
 
-## Local Development & Deployment
+After a contract change, run `npm run validator:sync`. This writes the deployed runtime code from the Forge artifact to [validator-bytecode.ts](../lib/validator-bytecode.ts). Run `node scripts/validator.mjs --check` after compiling to check for drift.
 
-To run the full interactive demo, you must run a local Anvil node configured with the **Prague** EVM hardfork (required for EIP-7702):
+## MegaETH Testnet
 
-### 1. Start Anvil
+Use this mode only on a trusted local development machine. Configure `.env.local` using [.env.example](../.env.example).
 
-```bash
-anvil --hardfork prague
+- Set `NEXT_PUBLIC_DEMO_NETWORK=megaeth` and `NEXT_PUBLIC_VALIDATOR_ADDRESS` to a deployment of the **current** validator on chain 6343. Earlier deployments lack the owner-signature path and self-call restrictions.
+- Optionally set `NEXT_PUBLIC_MEGAETH_RPC` to a compatible RPC. The endpoint must support EIP-7702 authorizations in `eth_call` and type-4 transactions.
+- To enable step 4 during local development, set `NEXT_PUBLIC_DEMO_PRIVATE_KEY` to a disposable testnet gas payer. This account pays gas and never signs the delegation. All `NEXT_PUBLIC_*` values are visible to visitors. Keep deployment credentials and real wallets out of the frontend.
+
+The production build disables the private-key payer. Never expose a development server containing that variable. The Foundry deployment script takes a separate shell-only `PRIVATE_KEY`. A Git push does not update a deployed validator.
+
+## Verification
+
+Run from the repository root.
+
+```sh
+npm run lint -- --max-warnings=0
+npm run typecheck
+npm test
+forge fmt --check --root contracts
+forge test --root contracts -vvv
+node scripts/validator.mjs --check
+npm run test:anvil
+npm run build
+npm run test:web
 ```
 
-### 2. Deploy Contracts
-
-With Anvil running, deploy the demo smart contracts using the deployment script:
-
-```bash
-cd contracts
-PRIVATE_KEY=<anvil_private_key> forge script script/Deploy.s.sol --broadcast --rpc-url http://127.0.0.1:8545
-```
-
-Once deployed, copy the address of the deployed `SessionKeyValidator` contract and set it as `NEXT_PUBLIC_VALIDATOR_ADDRESS` in your `.env` file.
+The browser test uses an installed Google Chrome, checks the default export in a narrow viewport and blocks external requests. The Anvil tests spawn their own nodes independently of the configured RPC.

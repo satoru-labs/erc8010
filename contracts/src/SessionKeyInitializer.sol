@@ -1,40 +1,54 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {SessionKeyValidator} from "./SessionKeyValidator.sol";
+/// @notice Manage keys in the storage of the EIP-7702 account.
+/// @dev The account must call itself. A third-party initializer must never be
+///      able to select or revoke keys just because the delegation exists.
+abstract contract SessionKeyInitializer {
+    error OnlySelf();
+    error InvalidSessionKey();
+    error LengthMismatch();
 
-/// @title SessionKeyInitializer
-/// @notice An external initializer contract used alongside EIP-7702 delegation.
-///         Called atomically during ERC-8010 verification to set up session keys
-///         before the first `isValidSignature` check.
-///
-/// @dev This contract demonstrates the `init_to` and `init_data` fields of the
-///      ERC-8010 wrapper context. When a pre-delegation signature wraps an
-///      authorization with init_to = this contract and init_data = the encoded
-///      session keys, the verifier atomically initializes the keys before
-///      calling isValidSignature.
-contract SessionKeyInitializer {
-    /// @notice Initialize session keys for the delegating EOA.
-    /// @dev    In a real ERC-8010 flow, this would be called via
-    ///         init_to.call(init_data) during the atomic eth_call simulation
-    ///         with the EIP-7702 authorization list active. The authorization
-    ///         list makes the EOA delegate to the validator, so calling
-    ///         the EOA (which delegates to the validator) is the correct
-    ///         way to set up the EOA's storage.
-    ///
-    ///         For this demo, this contract demonstrates the encoding format
-    ///         of the init_to/init_data fields in the ERC-8010 wrapper.
-    /// @param validator The SessionKeyValidator instance to configure.
-    /// @param keys      Array of session key addresses to authorize.
-    /// @param expiries  Array of expiry timestamps (parallel to `keys`).
-    function initialize(
-        SessionKeyValidator validator,
-        address[] calldata keys,
-        uint256[] calldata expiries
-    ) external {
-        require(keys.length == expiries.length, "Length mismatch");
-        for (uint256 i = 0; i < keys.length; i++) {
-            validator.authorizeSessionKey(keys[i], expiries[i]);
+    event SessionKeyAuthorized(address indexed delegator, address indexed sessionKey, uint256 expiry);
+    event SessionKeyRevoked(address indexed delegator, address indexed sessionKey);
+
+    /// @notice An expiry of zero means the key is not authorized.
+    mapping(address delegator => mapping(address sessionKey => uint256 expiry)) public sessionKeyExpiry;
+
+    modifier onlySelf() {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _;
+    }
+
+    function authorizeSessionKey(address sessionKey, uint256 expiry) external onlySelf {
+        _authorize(sessionKey, expiry);
+    }
+
+    /// @notice A self-sponsored delegation can initialize multiple keys in one call.
+    function initialize(address[] calldata keys, uint256[] calldata expiries) external onlySelf {
+        if (keys.length != expiries.length) revert LengthMismatch();
+        for (uint256 i; i < keys.length; ++i) {
+            _authorize(keys[i], expiries[i]);
         }
+    }
+
+    function revokeSessionKey(address sessionKey) external onlySelf {
+        delete sessionKeyExpiry[address(this)][sessionKey];
+        emit SessionKeyRevoked(address(this), sessionKey);
+    }
+
+    function isSessionKeyAuthorized(address delegator, address sessionKey)
+        public
+        view
+        returns (bool authorized, uint256 expiry)
+    {
+        expiry = sessionKeyExpiry[delegator][sessionKey];
+        authorized = expiry != 0 && expiry >= block.timestamp;
+    }
+
+    function _authorize(address sessionKey, uint256 expiry) private {
+        if (sessionKey == address(0)) revert InvalidSessionKey();
+        sessionKeyExpiry[address(this)][sessionKey] = expiry;
+        emit SessionKeyAuthorized(address(this), sessionKey, expiry);
     }
 }

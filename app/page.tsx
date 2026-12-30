@@ -1,5 +1,6 @@
 "use client";
 
+import { ERC8010_MAGIC } from "@/lib/format";
 import Link from "next/link";
 import {
   Card,
@@ -110,30 +111,15 @@ export default function Home() {
                 {" || "}
                 <span className="text-red-500">MAGIC</span>
                 {"\n\n"}
-                <span className="text-zinc-500">// MAGIC =</span>
-                {"\n"}
-                <span className="text-red-400">
-                  0x80108010801080108010801080108010
-                </span>
-                {"\n"}
-                <span className="text-red-400">
-                  801080108010801080108010801080108010
-                </span>
+                <span className="text-zinc-500">MAGIC = </span>
+                <span className="text-red-400">{ERC8010_MAGIC}</span>
                 {"\n\n"}
-                <span className="text-zinc-500">// context = abi.encode(</span>
-                {"\n"}
-                <span className="text-zinc-500">//   authorization, //</span>{" "}
-                <span className="text-zinc-400">
-                  (chain_id, address, nonce, y_parity, r, s)
-                </span>
-                {"\n"}
-                <span className="text-zinc-500">//   init_to,      //</span>{" "}
-                <span className="text-zinc-400">optional initializer</span>
-                {"\n"}
-                <span className="text-zinc-500">//   init_data     //</span>{" "}
-                <span className="text-zinc-400">optional init calldata</span>
-                {"\n"}
-                <span className="text-zinc-500">// )</span>
+                <span className="text-zinc-500">{`context = abi.encode(
+  (chain_id, delegate, nonce, y_parity, r, s),
+  init_to,
+  init_data
+)
+context_length = uint256(context.length)`}</span>
               </code>
             </pre>
           </CardContent>
