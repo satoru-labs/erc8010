@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { serve } from "../scripts/serve.mjs";
 
-test("the static demo completes without a wallet or external RPC", async (t) => {
+async function openSite(t, path, width) {
   const { url, stop } = await serve(0);
   t.after(stop);
   const browser = await chromium.launch({ channel: "chrome" });
@@ -11,7 +11,7 @@ test("the static demo completes without a wallet or external RPC", async (t) => 
   const page = await browser.newPage({
     locale: "en-US",
     colorScheme: "dark",
-    viewport: { width: 390, height: 844 },
+    viewport: { width, height: 844 },
   });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -20,10 +20,15 @@ test("the static demo completes without a wallet or external RPC", async (t) => 
     errors.push("Unexpected external request");
     return route.abort();
   });
+  await page.goto(url + path, { waitUntil: "networkidle" });
+  return { page, url, errors };
+}
+
+test("the static demo completes without a wallet or external RPC", async (t) => {
+  const { page, errors } = await openSite(t, "/demo", 390);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const see = (label) => page.getByText(label, { exact: true }).first().waitFor();
 
-  await page.goto(url + "/demo", { waitUntil: "networkidle" });
   assert(await button("Execute Delegation").isDisabled());
   await button("Toggle color theme").click();
   await page.waitForSelector("html.light");
@@ -47,5 +52,24 @@ test("the static demo completes without a wallet or external RPC", async (t) => 
   assert(await button("执行委托").isDisabled());
   await page.reload();
   await page.waitForSelector("html[lang=zh]");
+  assert.deepEqual(errors, []);
+});
+
+test("the home and explanation pages preserve navigation, dividers and accordion behavior", async (t) => {
+  const { page, url, errors } = await openSite(t, "/", 375);
+  const divider = await page.getByRole("separator").first().boundingBox();
+  assert.equal(divider.height, 1);
+  assert(divider.width > 300);
+  await page.getByRole("link", { name: "How It Works", exact: true }).first().click();
+  await page.waitForURL(url + "/explain");
+  const trigger = page.getByRole("button", { name: /EIP-7702/ });
+  const content = page.getByText(/EIP-7702 adds a new transaction type/);
+  await trigger.click();
+  await content.waitFor({ state: "visible" });
+  assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+  await trigger.click();
+  await content.waitFor({ state: "hidden" });
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
   assert.deepEqual(errors, []);
 });

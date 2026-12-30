@@ -1,6 +1,6 @@
 # ERC-8010 wrapper and verification
 
-This demo targets [viem's ERC-8010 implementation](https://github.com/wevm/viem/blob/viem%402.53.1/src/utils/signature/serializeErc8010Signature.ts). ERC-8010 is a draft. Pin the codec when exchanging signatures between implementations.
+This demo targets [viem's ERC-8010 implementation](https://github.com/wevm/viem/blob/viem%402.58.16/src/utils/signature/serializeErc8010Signature.ts). ERC-8010 is a draft. Pin the codec when exchanging signatures between implementations.
 
 ## Wire format
 
